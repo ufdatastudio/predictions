@@ -820,7 +820,7 @@ class SentenceTransformerFeatureExtraction(FeatureExtractionFactory):
         df_to_vectorize: pd.DataFrame,
         col_name_to_vectorize: str = None,
         type_of_df: str = "Standard",
-        embedding_model_name: str = "st_mini_lm"
+        embedding_model_name: str = "st_distilroberta"
     ):
         super().__init__(df_to_vectorize, col_name_to_vectorize, type_of_df)
 
