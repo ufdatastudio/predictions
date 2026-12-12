@@ -1016,11 +1016,11 @@ if __name__ == "__main__":
     Example:
 
     python finetune-bert-experiment.py \
-        --dataset ../../../data/combined_datasets/july_2026_results/july_2026_results.csv \
-        --save_path ../data/classification_results/naacl_2026_submission \
+        --dataset combined_datasets/tolsa_naacl_2026_2027-final/tolsa_naacl_2026_2027_main_columns_v1.csv \
+        --save_path ../data/classification_results/naacl_2026_submission-testing \
         --text_column "Base Sentence" \
         --label_column "Ground Truth" \
-        --model_name bert-large-cased \
+        --model_name bert-base-cased \
         --seed 3 \
         --val_size 0.2 \
         --test_size 0.2 \
