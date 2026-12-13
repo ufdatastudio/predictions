@@ -68,6 +68,11 @@ dependencies = [
     "sacrebleu>=2.6.0",
     "rouge-score>=0.1.2",
     "bert-score>=0.3.13",
+    "flexible-datetime>=1.1.2",
+    "date-spacy>=0.0.1",
+    "sutime>=1.0.1",
+    "py-heideltime>=1.0.6",
+    "temporal-taggers>=0.0.1",
 ]
 
 [tool.setuptools.packages.find]
