@@ -1659,6 +1659,48 @@ class DataProcessing:
         
         return resampled_df
     
+    def documents_to_sentences(
+        df: pd.DataFrame,
+        spacy_extractor,
+        text_col: str = "Text",
+        batch_size: int = 50
+    ) -> pd.DataFrame:
+        """
+        Convert document-level data into sentence-level data.
+
+        Preserves document metadata and assigns sentence IDs.
+        """
+
+        valid_df = df[
+            df[text_col].apply(
+                lambda x: isinstance(x, str) and bool(x.strip())
+            )
+        ].copy()
+
+        texts = valid_df[text_col].tolist()
+
+        segmented_documents = spacy_extractor.segment_sentences(
+            texts=texts,
+            batch_size=batch_size
+        )
+
+        records = []
+
+        for (_, row), sentences in zip(
+            valid_df.iterrows(),
+            segmented_documents
+        ):
+            metadata = row.drop(labels=[text_col]).to_dict()
+
+            for sentence_id, sentence in enumerate(sentences, start=1):
+                records.append({
+                    **metadata,
+                    "Sentence ID": sentence_id,
+                    "Base Sentence": sentence
+                })
+
+        return pd.DataFrame(records)
+    
     # def extract_features_for_visualization(df: pd.DataFrame, 
     #                                    embedding_col: str, 
     #                                    label_col: str) -> pd.DataFrame:

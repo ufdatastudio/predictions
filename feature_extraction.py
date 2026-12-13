@@ -190,6 +190,42 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         pos_features_df["Stop Word"] = is_stop_words
         return pos_features_df
 
+    
+    def segment_sentences(
+    self,
+    texts: list[str],
+    batch_size: int = 50
+    ) -> list[list[str]]:
+        """
+        Segment documents into sentences using spaCy.
+
+        Returns
+        -------
+        list[list[str]]
+            One list of sentences per document.
+        """
+
+        segmented_documents = []
+
+        for doc in tqdm(
+            self.nlp.pipe(
+                texts,
+                batch_size=batch_size,
+                disable=["ner"]
+            ),
+            total=len(texts),
+            desc="Segmenting documents"
+        ):
+            sentences = [
+                sent.text.strip()
+                for sent in doc.sents
+                if sent.text.strip()
+            ]
+
+            segmented_documents.append(sentences)
+
+        return segmented_documents
+    
     def extract_ner_features_old(self, disable_components: list, batch_size: int = 50, visualize: bool = False) -> pd.DataFrame:
         """
         Extract features (Part-of-Speech (POS) tags and Named Entities Recognition (NER)) using the provided SpaCy NLP model.
