@@ -12,11 +12,19 @@ _project_root = Path(__file__).parent.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
+import numpy as np
 import pandas as pd
 import streamlit as st
+
+import matplotlib.pyplot as plt
+
 from loguru import logger
 from spacy import displacy
 from youtube_transcript_api import YouTubeTranscriptApi
+
+from sklearn.manifold import TSNE
+from sklearn.cluster import KMeans
+
 
 
 from prediction_demo.data.data_loader import get_data_stats, ENTITY_LABELS
@@ -26,6 +34,7 @@ from prediction_demo.models.prediction_classifier import (
     PredictionType,
 )
 from prediction_demo.training.trainer import Trainer, TrainingConfig
+from feature_extraction import SentenceTransformerFeatureExtraction
 
 
 def check_spacy_transformers_available() -> bool:
@@ -761,10 +770,145 @@ def youtube_video_process_tab():
             unsafe_allow_html=True,
         )
 
+
+# ------------------------------------------------------------------
+#  Cluster tab – with optional label filter
+# ------------------------------------------------------------------
+def cluster_tab():
+    """Upload a CSV → optionally filter on a binary label → embed → cluster."""
+    st.header("Text Clustering Demo")
+
+    # ---- 1️⃣  Upload --------------------------------------------------
+    uploaded_file = st.file_uploader(
+        "Upload CSV file",
+        type="csv",
+        help="Must contain a text column and optionally a binary label column."
+    )
+    if not uploaded_file:
+        st.info("📥 Choose a file to begin.")
+        return
+
+    df_raw = pd.read_csv(uploaded_file)
+    st.success(f"✅ Loaded **{len(df_raw)}** rows.")
+
+    # ---- 2️⃣  Pick columns & options ---------------------------------
+    st.subheader("Select columns & options")
+    default_text = "Base Sentence" if "Base Sentence" in df_raw.columns else df_raw.columns[0]
+    text_col = st.selectbox(
+        "Text column",
+        options=df_raw.columns.tolist(),
+        index=df_raw.columns.get_loc(default_text)
+    )
+
+    label_col = st.selectbox(
+        "Label column (optional)",
+        options=["⌀ none ⌀"] + df_raw.columns.tolist(),
+        index=0
+    )
+    if label_col == "⌀ none ⌀":
+        label_col = None
+
+    #  (Optional)  Filter on a specific binary value
+    filter_by_label = False
+    label_value = 1
+    if label_col:
+        filter_by_label = st.checkbox("Apply label filter", value=False)
+        if filter_by_label:
+            label_value = st.radio(
+                "Value to keep",
+                options=[0, 1],
+                index=1,
+                format_func=lambda x: f"'{x}'"
+            )
+
+    n_clusters = st.slider("Number of clusters (k)", 2, 12, 4, step=1)
+    max_rows = st.number_input(
+        "Max rows to display in table (0 = all)",
+        min_value=0,
+        max_value=len(df_raw),
+        value=0,
+        step=100
+    )
+
+    # ---- 3️⃣  Apply label filter if requested ------------------------
+    df_work = df_raw.copy()
+    if filter_by_label and label_col:
+        df_work = df_work[df_work[label_col] == label_value]
+        st.info(f"✔️ Filtered to **{len(df_work)}** rows with {label_col} == {label_value}.")
+
+    # ---- 4️⃣  Compute embeddings -------------------------------------
+    st.subheader("Generating sentence embeddings")
+    with st.spinner("Embedding sentences…"):
+        st_fe = SentenceTransformerFeatureExtraction(df_work, text_col)
+        embeddings_df = st_fe.sentence_embeddings_extraction(attach_to_df=True)
+
+    st.success("✅ Embeddings ready.")
+
+    # Keep only the columns we need for clustering
+    data_for_cluster = embeddings_df[[text_col, "Base Sentence Embedding"]]
+    if label_col:
+        data_for_cluster[label_col] = df_work[label_col].values   # re‑align labels
+
+    X = np.vstack(data_for_cluster["Base Sentence Embedding"].to_numpy())
+
+    # ---- 5️⃣  K‑Means + t‑SNE ---------------------------------------
+    st.subheader("Clustering with K‑Means & t‑SNE")
+    with st.spinner("Running K‑Means + t‑SNE…"):
+        kmeans = KMeans(n_clusters=n_clusters, random_state=0, n_init="auto").fit(X)
+        labels = kmeans.labels_
+
+        tsne = TSNE(
+            n_components=2,
+            learning_rate="auto",
+            init="random",
+            perplexity=5,
+            random_state=0
+        ).fit_transform(X)
+
+    cluster_df = data_for_cluster.copy()
+    cluster_df["Cluster"] = labels
+    cluster_df["tSNE_1"] = tsne[:, 0]
+    cluster_df["tSNE_2"] = tsne[:, 1]
+
+    # ---- 6️⃣  Layout: plot (8 cols) + table (4 cols) ----------------
+    col1, col2 = st.columns([8, 4])
+
+    with col1:
+        fig, ax = plt.subplots(figsize=(10, 7))
+        scatter = ax.scatter(
+            tsne[:, 0], tsne[:, 1],
+            c=labels,
+            cmap="viridis",
+            s=120,
+            alpha=0.7,
+            edgecolor="k"
+        )
+        cluster_df = cluster_df.reset_index(drop=True)
+        for i, (x, y) in enumerate(tsne):
+            txt = (
+                cluster_df.at[i, text_col][:30] + "…"
+                if len(cluster_df.at[i, text_col]) > 30
+                else cluster_df.at[i, text_col]
+            )
+            ax.annotate(txt, (x, y), fontsize=7, alpha=0.6, rotation=45)
+
+        ax.set_title(f"K‑Means (k={n_clusters}) + t‑SNE")
+        ax.set_xlabel("t‑SNE 1")
+        ax.set_ylabel("t‑SNE 2")
+        plt.colorbar(scatter, ax=ax, label="Cluster")
+        st.pyplot(fig)
+
+    with col2:
+        st.subheader("Cluster DataFrame")
+        if max_rows > 0:
+            st.dataframe(cluster_df.head(max_rows), height=600)
+        else:
+            st.dataframe(cluster_df, height=600)
+
 def main():
     """Main Streamlit application."""
     st.set_page_config(
-        page_title="Demo: Text-Based Human Projection Properties Recognition",
+        page_title="Demo: TOLSA",
         page_icon="🔜",
         layout="wide",
     )
@@ -772,7 +916,7 @@ def main():
     init_session_state()
     setup_logging()
 
-    st.title("Demo: Text-Based Human Projection Properties Recognition")
+    st.title("Demo: TOLSA")
     st.markdown(
         "Train your own models to detect and classify prediction components in text."
     )
@@ -803,12 +947,13 @@ def main():
             log_text = "\n".join(reversed(st.session_state.logs[-100:]))
             st.code(log_text, language="text")
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "1. Train Model",
         "2. Evaluate Model",
         "3. Inference-Single Example",
-        "3. Inference-Batch Processing",
-        "4. Inference-Text from YouTube Video"
+        "4. Inference-Batch Processing",
+        "5. Inference-Text from YouTube Video",
+        "6. Semantically Cluster" 
     ])
 
     with tab1:
@@ -825,6 +970,9 @@ def main():
 
     with tab5:
         youtube_video_process_tab()
+
+    with tab6:
+        cluster_tab()
 
 if __name__ == "__main__":
     main()
