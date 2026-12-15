@@ -1,8 +1,45 @@
-# -------------------------------------------------------------
-#  tolsa_browse.py – main Streamlit code for the card view
-# -------------------------------------------------------------
-import streamlit as st
+"""
+Streamlit interface for Prediction NER Demo.
+
+Provides tabs for inference, training, evaluation, and batch processing.
+"""
+import sys
+from datetime import datetime
+from pathlib import Path
+
+# Add project root to path for direct script execution
+_project_root = Path(__file__).parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+import numpy as np
 import pandas as pd
+import streamlit as st
+
+import matplotlib.pyplot as plt
+
+from loguru import logger
+from spacy import displacy
+from youtube_transcript_api import YouTubeTranscriptApi
+
+from sklearn.manifold import TSNE
+from sklearn.cluster import KMeans
+
+
+
+from prediction_demo.data.data_loader import get_data_stats, ENTITY_LABELS
+from prediction_demo.models.prediction_ner import PredictionNER
+from prediction_demo.models.prediction_classifier import (
+    PredictionClassifier,
+    PredictionType,
+)
+from prediction_demo.training.trainer import Trainer, TrainingConfig
+from feature_extraction import SentenceTransformerFeatureExtraction
+
+PROJECT_ROOT = Path(__file__).parent.parent
+DATA_DIR = PROJECT_ROOT / "data" / "tagging" / "official"
+OUTPUT_DIR = PROJECT_ROOT / "output"
+MODELS_DIR = OUTPUT_DIR / "models"
 
 # ------------------------------------------------------------------
 # Helper: render a tiny “card” for a single row
