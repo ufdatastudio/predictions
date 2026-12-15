@@ -36,6 +36,14 @@ from prediction_demo.models.prediction_classifier import (
 from prediction_demo.training.trainer import Trainer, TrainingConfig
 from feature_extraction import SentenceTransformerFeatureExtraction
 
+# from tabs.training_tab import training_tab
+# from tabs.evaluation_tab import evaluation_tab
+# from tabs.inference_tab import inference_tab
+# from tabs.batch_tab import batch_processing_tab
+# from tabs.youtube_tab import youtube_video_process_tab
+# from tabs.cluster_tab import cluster_tab
+from tabs.tolsa_browse_tab import tolsa_browse
+
 
 def check_spacy_transformers_available() -> bool:
     """Check if spacy-transformers is installed."""
@@ -772,34 +780,39 @@ def youtube_video_process_tab():
 
 
 # ------------------------------------------------------------------
-#  Cluster tab – three points per cluster when showing all clusters
+#  Cluster tab – user‑defined number of points per cluster
 # ------------------------------------------------------------------
 def cluster_tab():
-    """Cluster tab that limits the plot to 3 points per cluster only when
-    all clusters are displayed.  Selecting a single cluster shows all
-    points from that cluster in both plot and table."""
+    """Display up to N points per cluster when 'All clusters' is selected.
+       Selecting a single cluster shows all its points."""
     st.header("Textual Clustering Demo")
 
-    # 1️⃣  File upload -------------------------------------------------
+    # ------------------------------------------------------------------
+    # 1️⃣  Upload File
+    # ------------------------------------------------------------------
     uploaded_file = st.file_uploader(
         "Upload CSV file",
         type="csv",
         help="CSV must contain a text column (and optionally a binary label)."
     )
     if not uploaded_file:
-        st.info("📥 Choose a file to start.")
+        st.info("📥 Select a file to begin.")
         return
 
     df_raw = pd.read_csv(uploaded_file)
     st.success(f"✅ Loaded **{len(df_raw)}** rows.")
 
-    # 2️⃣  Pick columns & clustering options ---------------------------
-    st.subheader("Select columns & clustering parameters")
+    # ------------------------------------------------------------------
+    # 2️⃣  Column & parameter selection
+    # ------------------------------------------------------------------
+    st.subheader("Select columns & parameters")
 
     default_text = "Base Sentence" if "Base Sentence" in df_raw.columns else df_raw.columns[0]
     text_col = st.selectbox(
-        "Text column", options=df_raw.columns.tolist(), index=df_raw.columns.get_loc(default_text)
+        "Text column", options=df_raw.columns.tolist(),
+        index=df_raw.columns.get_loc(default_text)
     )
+
     label_col = st.selectbox(
         "Label column (optional)",
         options=["⌀ none ⌀"] + df_raw.columns.tolist(),
@@ -808,43 +821,61 @@ def cluster_tab():
     if label_col == "⌀ none ⌀":
         label_col = None
 
+    # Optional label filter
     filter_by_label = False
     label_value = 1
     if label_col:
         filter_by_label = st.checkbox("Apply label filter", value=False)
         if filter_by_label:
             label_value = st.radio(
-                "Value to keep", options=[0, 1], index=1, format_func=lambda x: f"'{x}'"
+                "Label value to keep",
+                options=[0, 1],
+                index=1,
+                format_func=lambda x: f"'{x}'"
             )
 
     n_clusters = st.slider("Number of clusters (k)", 2, 12, 4, step=1)
     max_rows = st.number_input(
-        "Max rows to display in table (0 = all)",
+        "Max rows for data table (0 = all)",
         min_value=0,
         max_value=len(df_raw),
         value=0,
         step=100,
     )
 
-    # 3️⃣  Filter by label --------------------------------------------
+    # Slider for number of points per cluster when all clusters are shown
+    points_per_cluster = st.slider(
+        "Points per cluster (when showing all)",
+        min_value=1,
+        max_value=10,
+        value=3,
+        step=1
+    )
+
+    # ------------------------------------------------------------------
+    # 3️⃣  Filter data if requested
+    # ------------------------------------------------------------------
     df_work = df_raw.copy()
     if filter_by_label and label_col:
         df_work = df_work[df_work[label_col] == label_value]
-        st.info(f"✔️ Filtered to **{len(df_work)}** rows where {label_col} == {label_value}.")
+        st.info(f"✔️ Filtered to **{len(df_work)}** rows with {label_col} == {label_value}.")
 
-    # 4️⃣  Sentence embeddings ----------------------------------------
+    # ------------------------------------------------------------------
+    # 4️⃣  Sentence embeddings
+    # ------------------------------------------------------------------
     st.subheader("Generating sentence embeddings")
     with st.spinner("Embedding sentences…"):
         st_fe = SentenceTransformerFeatureExtraction(df_work, text_col)
         embeddings_df = st_fe.sentence_embeddings_extraction(attach_to_df=True)
 
-    # Prepare data for clustering
     data_for_cluster = embeddings_df[[text_col, "Base Sentence Embedding"]]
     if label_col:
         data_for_cluster[label_col] = df_work[label_col].values
     X = np.vstack(data_for_cluster["Base Sentence Embedding"].to_numpy())
 
-    # 5️⃣  K‑Means + t‑SNE --------------------------------------------
+    # ------------------------------------------------------------------
+    # 5️⃣  K‑Means + t‑SNE
+    # ------------------------------------------------------------------
     st.subheader("Clustering with K‑Means & t‑SNE")
     with st.spinner("Running K‑Means + t‑SNE…"):
         kmeans = KMeans(n_clusters=n_clusters, random_state=0, n_init="auto").fit(X)
@@ -863,27 +894,30 @@ def cluster_tab():
     cluster_df["tSNE_2"] = tsne[:, 1]
     cluster_df = cluster_df.reset_index(drop=True)
 
-    # 6️⃣  Cluster selector -------------------------------------------
+    # ------------------------------------------------------------------
+    # 6️⃣  Cluster selector
+    # ------------------------------------------------------------------
     st.subheader("Cluster selector")
     all_clusters = sorted(cluster_df["Cluster"].unique())
-    selector_options = ["All clusters"] + [f"Cluster {c}" for c in all_clusters]
-    selected_cluster = st.selectbox("Show", options=selector_options, index=0)
+    selector_opts = ["All clusters"] + [f"Cluster {c}" for c in all_clusters]
+    selected_cluster = st.selectbox("Show", options=selector_opts, index=0)
 
-    # Which rows to plot / display
+    # Build plot and table content
     if selected_cluster == "All clusters":
-        # Show first three points from each cluster
+        # Take the defined number of points from each cluster
         plot_rows = []
         for c in all_clusters:
-            plot_rows.extend(cluster_df[cluster_df["Cluster"] == c].head(3).index.tolist())
+            plot_rows.extend(cluster_df[cluster_df["Cluster"] == c].head(points_per_cluster).index.tolist())
         plot_df = cluster_df.loc[plot_rows].copy()
         table_df = cluster_df
     else:
-        # Show all points of the chosen cluster
         chosen = int(selected_cluster.split()[-1])
         plot_df = cluster_df[cluster_df["Cluster"] == chosen].copy()
         table_df = plot_df.copy()
 
-    # 7️⃣  Render: 8‑col plot  |  4‑col table ----------------------
+    # ------------------------------------------------------------------
+    # 7️⃣  Render 8‑col plot & 4‑col table
+    # ------------------------------------------------------------------
     col_plot, col_tbl = st.columns([8, 4])
 
     with col_plot:
@@ -958,13 +992,14 @@ def main():
             log_text = "\n".join(reversed(st.session_state.logs[-100:]))
             st.code(log_text, language="text")
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
         "1. Train Model",
         "2. Evaluate Model",
         "3. Inference-Single Example",
         "4. Inference-Batch Processing",
         "5. Inference-Text from YouTube Video",
-        "6. Semantically Cluster" 
+        "6. Semantically Cluster",
+        "7. Browse TOLSAs"
     ])
 
     with tab1:
@@ -984,6 +1019,9 @@ def main():
 
     with tab6:
         cluster_tab()
+
+    with tab7:
+        tolsa_browse()
 
 if __name__ == "__main__":
     main()
