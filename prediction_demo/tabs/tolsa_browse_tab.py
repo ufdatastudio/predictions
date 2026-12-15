@@ -92,89 +92,203 @@ def _render_card(row_idx: int, row: pd.Series):
             st.session_state.selected_row = row_idx
 
 # ------------------------------------------------------------------
-#  Main function that the app will call
+#  TOLSA browsing – card view with filtering, correctness, voting
 # ------------------------------------------------------------------
 def tolsa_browse():
-    """
-    1️⃣  Upload a CSV
-    2️⃣  Show a grid of cards
-    3️⃣  Open a side‑panel (the Streamlit sidebar) when a card is clicked
-    
-    Supports any number of columns – the only required ones are listed below.
-    """
+    """View TOLSA predictions as cards with filters and votes."""
     st.title("TOLSA – Prediction Card Browser")
 
-    # ------------------------------ 1️⃣  File upload ------------------------------
+    # --------------------------------------------------------------
+    # 0️⃣  Common helpers & state initialisation
+    # --------------------------------------------------------------
+    if "like_counts"    not in st.session_state:
+        st.session_state.like_counts    = {}  # {row_index: int}
+    if "dislike_counts" not in st.session_state:
+        st.session_state.dislike_counts = {}  # {row_index: int}
+    if "selected_row"   not in st.session_state:
+        st.session_state.selected_row   = None
+
+    # --------------------------------------------------------------
+    # 1️⃣  File upload
+    # --------------------------------------------------------------
     uploaded_file = st.file_uploader(
-        "Upload your CSV",
+        "Upload your CSV file",
         type="csv",
-        help="CSV must contain: text, source, target, outcome, date"
+        help=(
+            "CSV *must* contain the columns: "
+            "`Base Sentence`, `Target`, `Outcome`, `Source`, `Date`."
+        ),
     )
     if uploaded_file is None:
         st.info("📤 Drag or click to upload a CSV file.")
         return
 
-    # Read the file into a dataframe
+    # --------------------------------------------------------------
+    # 2️⃣  Read the data, normalise & initialise missing columns
+    # --------------------------------------------------------------
     df = pd.read_csv(uploaded_file)
 
-    required = {"Base Sentence", "Target", "Outcome", "Source", "Date"}
-    if not required.issubset(df.columns):
-        st.error(f"CSV must have columns: {', '.join(required)}")
+    # required column names (case‑insensitive)
+    req = {"Base Sentence", "Target", "Outcome", "Source", "Date"}
+    missing = req.difference(set(df.columns.str.strip()))
+    if missing:
+        st.error(f"CSV is missing the following columns: {', '.join(missing)}")
         return
 
-    # Keep showing the latest selection
-    if "selected_row" not in st.session_state:
-        st.session_state.selected_row = None
+    # Ensure the four tag columns contain strings (no NaNs)
+    for col in ["Target", "Outcome", "Source", "Date"]:
+        df[col] = df[col].astype(str).str.strip().replace(r"^$", pd.NA, regex=True)
 
-    # ------------------------------ 2️⃣  Render cards ------------------------------
-    st.markdown("## 📁 Card view")
-    cols = st.columns(3)                     # masonry: 3 cards per row
-    for idx, row in df.iterrows():
+    # Guarantee a “Correctness” column – default “Unverified”
+    if "Correctness" not in df.columns:
+        df["Correctness"] = "Unverified"
+
+    # --------------------------------------------------------------
+    # 3️⃣  Filter controls
+    # --------------------------------------------------------------
+    st.sidebar.header("Filter & Preferences")
+    tag_cols   = ["Target", "Outcome", "Source", "Date"]
+    # multi‑select: show only rows that have *at least* the chosen tags
+    selected_tags = st.sidebar.multiselect(
+        "Show only rows *with* these tags",
+        options=tag_cols,
+        default=tag_cols,
+    )
+    # “Unverified” only checkbox
+    show_unverified = st.sidebar.checkbox("Show only Unverified predictions")
+
+    # Apply the filters
+    df_filtered = df.copy()
+    if selected_tags:
+        for t in selected_tags:
+            df_filtered = df_filtered[df_filtered[t].notna() & (df_filtered[t] != "")]
+    if show_unverified:
+        df_filtered = df_filtered[df_filtered["Correctness"].str.contains("Unverified")]
+
+    # --------------------------------------------------------------
+    # 4️⃣  Optional “Export” button (current view -> CSV)
+    # --------------------------------------------------------------
+    csv_path = st.sidebar.button("Export current view as CSV")
+    if csv_path:
+        # We also export the vote counts that live in the session state
+        counts_df = pd.DataFrame(
+            {
+                "row_index": list(df_filtered.index),
+                "likes":   df_filtered.index.map(lambda i: st.session_state.like_counts.get(i, 0)),
+                "dislikes":df_filtered.index.map(lambda i: st.session_state.dislike_counts.get(i, 0)),
+            }
+        )
+        export_df = df_filtered.copy()
+        export_df = export_df.merge(counts_df, on="row_index", how="left")
+        csv = export_df.to_csv(index=False)
+        st.download_button(
+            label="Download CSV",
+            data=csv,
+            file_name="tolsa_filtered.csv",
+            mime="text/csv",
+        )
+
+    # --------------------------------------------------------------
+    # 5️⃣  Render cards in a 3‑column masonry grid
+    # --------------------------------------------------------------
+    st.subheader("📁 Card view")
+    cols = st.columns(3)
+
+    card_style = (
+        "border:1px solid #ddd; border-radius:6px; "
+        "padding:8px; margin:6px; background:white; "
+        "box-shadow: 0 2px 4px rgba(0,0,0,0.05);"
+    )
+    badge_style = (
+        "padding:2px 6px; border-radius:3px; font-size:12px; "
+        "margin-right:4px; vertical-align:middle;"
+    )
+    # Badge colours
+    tag_colours = {
+        "Target":  "#7aecec",
+        "Outcome": "#ff9561",
+        "Source":  "#bfeeb7",
+        "Date":    "#feca74",
+    }
+
+    for idx, row in df_filtered.iterrows():
         with cols[idx % 3]:
-            # Header snippet
-            snippet = row["Base Sentence"][:70] + ("…" if len(row["Base Sentence"]) > 70 else "")
-            # Tag badges
-            style = ("padding:3px 6px; border-radius:3px; font-size:12px;")
-            target = f'<span style="{style} background:#7aecec;color:black">{row["Target"]}</span>'
-            outcome= f'<span style="{style} background:#ff9561;color:white">{row["Outcome"]}</span>'
-            source = f'<span style="{style} background:#bfeeb7;color:black">{row["Source"]}</span>'
-            date   = f'<span style="{style} background:#feca74;color:black">{row["Date"]}</span>'
+            # snippet
+            snippet = row["Base Sentence"][:70]
+            if len(row["Base Sentence"]) > 70:
+                snippet += "…"
+
+            # badges
+            badges = ""
+            for t in ["Target", "Outcome", "Source", "Date"]:
+                v = row[t]
+                if pd.isna(v) or v == "":
+                    badge_css = f"{badge_style} background:#eee; color:#555;"
+                else:
+                    badge_css = f"{badge_style} background:{tag_colours[t]}; color:black;"
+                badges += f'<span style="{badge_css}">{v}</span>'
+
+            # correctness badge
+            if row["Correctness"] == "Verified":
+                corr_css = f"{badge_style} background:#c8e6c9; color:#2e7d32;"
+                corr_text = "✅ Verified"
+            else:
+                corr_css = f"{badge_style} background:#ffcdd2; color:#c62828;"
+                corr_text = "❌ Unverified"
+
+            corr_badge = f'<span style="{corr_css}">{corr_text}</span>'
+
+            # vote counts
+            like_cnt   = st.session_state.like_counts.get(idx, 0)
+            dislike_cnt= st.session_state.dislike_counts.get(idx, 0)
 
             st.markdown(
                 f"""
-                <div style="
-                    border:1px solid #ddd;
-                    border-radius:6px;
-                    padding:8px;
-                    margin:6px;
-                    background:white;
-                    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-                ">
+                <div style="{card_style}">
                     <strong>{snippet}</strong><br>
-                    {source}<br>
-                    {target} {outcome} {date}<br>
+                    {corr_badge} {badges}<br>
+                    👍 {like_cnt}   👎 {dislike_cnt}<br>
                     <button onclick="toggleDetails('{idx}')"
-                        style="margin-top:6px;margin-right:6px;cursor:pointer;">
+                        style="margin-top:4px; cursor:pointer; font-size: 14px;">
                         Details
                     </button>
                 </div>
                 """,
-                unsafe_allow_html=True
+                unsafe_allow_html=True,
             )
-            if st.button("Details", key=f"btn_{idx}"):
+
+            # Standard Streamlit buttons to record votes
+            if st.button("👍 Like", key=f"like_{idx}"):
+                st.session_state.like_counts[idx] = like_cnt + 1
+                st.experimental_rerun()          # refresh the UI
+            if st.button("👎 Dislike", key=f"dislike_{idx}"):
+                st.session_state.dislike_counts[idx] = dislike_cnt + 1
+                st.experimental_rerun()
+
+            # Make the card’s index selectable for detail view
+            if st.button("Details", key=f"detail_{idx}"):
                 st.session_state.selected_row = idx
 
-    # ------------------------------ 3️⃣  Detail panel ------------------------------
+    # --------------------------------------------------------------
+    # 6️⃣  Detail panel (sidebar)
+    # --------------------------------------------------------------
     st.sidebar.title("📝 Details")
     if st.session_state.selected_row is not None:
-        row = df.iloc[st.session_state.selected_row]
+        row = df_filtered.loc[st.session_state.selected_row]
         st.sidebar.markdown(f"### {row['Base Sentence']}")
         st.sidebar.markdown(f"**Target :** {row['Target']}")
         st.sidebar.markdown(f"**Outcome:** {row['Outcome']}")
         st.sidebar.markdown(f"**Source :** {row['Source']}")
         st.sidebar.markdown(f"**Date   :** {row['Date']}")
-        # add whatever metadata you wish e.g. provenance, links, etc.
+        st.sidebar.markdown(f"**Correctness:** {row['Correctness']}")
+
+        # show current vote totals
+        like_c   = st.session_state.like_counts.get(st.session_state.selected_row, 0)
+        dislike_c= st.session_state.dislike_counts.get(st.session_state.selected_row, 0)
+        st.sidebar.markdown(f"👍 {like_c} 👎 {dislike_c}")
+
         if "comments" in row:
             st.sidebar.markdown(f"**Comments :** {row['comments']}")
+
     else:
-        st.sidebar.info("Click a card to see details.")
+        st.sidebar.info("Click a card’s *Details* button to reveal full information.")
