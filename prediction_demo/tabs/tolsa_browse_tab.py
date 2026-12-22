@@ -147,24 +147,35 @@ def tolsa_browse():
     # 3️⃣  Filter controls
     # --------------------------------------------------------------
     st.sidebar.header("Filter & Preferences")
-    tag_cols   = ["Target", "Outcome", "Source", "Date"]
-    # multi‑select: show only rows that have *at least* the chosen tags
+    tag_cols     = ["Target", "Outcome", "Source", "Date"]
     selected_tags = st.sidebar.multiselect(
         "Show only rows *with* these tags",
         options=tag_cols,
         default=tag_cols,
     )
-    # “Unverified” only checkbox
+    print(selected_tags)
     show_unverified = st.sidebar.checkbox("Show only Unverified predictions")
 
     # Apply the filters
     df_filtered = df.copy()
-    if selected_tags:
-        for t in selected_tags:
-            df_filtered = df_filtered[df_filtered[t].notna() & (df_filtered[t] != "")]
-    if show_unverified:
-        df_filtered = df_filtered[df_filtered["Correctness"].str.contains("Unverified")]
 
+    # 1.  Keep rows that have a value (not NaN, not an empty string) in *every*
+    #    column that the user selected via the sidebar multiselect.
+    if selected_tags:
+        # Boolean mask: True for rows where all selected columns are non‑empty
+        non_empty_mask = (
+            df_filtered[selected_tags]
+            .applymap(lambda v: pd.notna(v) and str(v).strip() != "")   # each cell
+            .all(axis=1)                                               # all columns
+        )
+        df_filtered = df_filtered[non_empty_mask]
+
+    # 2.  Optionally filter to "Unverified" predictions only
+    if show_unverified:
+        df_filtered = df_filtered[
+            df_filtered["Correctness"].astype(str).str.contains("Unverified", na=False)
+        ]
+    
     # --------------------------------------------------------------
     # 4️⃣  Optional “Export” button (current view -> CSV)
     # --------------------------------------------------------------
@@ -191,7 +202,7 @@ def tolsa_browse():
     # --------------------------------------------------------------
     # 5️⃣  Render cards in a 3‑column masonry grid
     # --------------------------------------------------------------
-    st.subheader("📁 Card view")
+    st.markdown(f"### 📁 Card view – {len(df_filtered)} items shown")
     cols = st.columns(3)
 
     card_style = (
