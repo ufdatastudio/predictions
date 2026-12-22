@@ -55,7 +55,7 @@ class DataVisualizing:
         
         # Auto-detect if binary (0,1) for better labeling
         if set(counts.index) == {0, 1}:
-            labels = ['Non-Prediction', 'Prediction']
+            labels = ['non-TOLSA', 'TOLSA']
             colors = ['#1f77b4', '#ff7f0e']
         else:
             labels = counts.index
@@ -88,6 +88,7 @@ class DataVisualizing:
         label_col: str = 'Sentence Label',
         title: str = None,
         save_path: Optional[str] = None,
+        filename: Optional[str] = None,
     ) -> None:
         """Plot horizontal stacked bar chart with labels below each bar."""
         import matplotlib.pyplot as plt
@@ -110,9 +111,9 @@ class DataVisualizing:
         y = list(range(n_cats))
 
         ax.barh(y, cross_tab[0], height=bar_height,
-                color='#1f77b4', label='Non-Predictions (0)', edgecolor='black')
+                color='#1f77b4', label='Non-TOLSAs (0)', edgecolor='black')
         ax.barh(y, cross_tab[1], height=bar_height,
-                left=cross_tab[0], color='#ff7f0e', label='Predictions (1)', edgecolor='black')
+                left=cross_tab[0], color='#ff7f0e', label='TOLSAs (1)', edgecolor='black')
 
         for i in range(n_cats):
             non_pred = cross_tab.iloc[i, 0]
@@ -136,9 +137,16 @@ class DataVisualizing:
         ax.set_xlim(0, max_val * 1.15)
 
         plt.tight_layout()
+        
         if save_path:
             from data_processing import DataProcessing
-            DataProcessing.save_to_file(None, save_path, f'{category_col}_stacked_distribution', 'png', include_version=True)
+            if filename:
+                # Strip the extension if provided, since save_to_file adds it automatically
+                clean_prefix = filename.replace('.png', '')
+                DataProcessing.save_to_file(None, save_path, clean_prefix, 'png', include_version=False)
+            else:
+                DataProcessing.save_to_file(None, save_path, f'{category_col}_stacked_distribution', 'png', include_version=True)
+                
         plt.show()
         plt.close()
 

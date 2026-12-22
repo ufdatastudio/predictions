@@ -32,7 +32,7 @@ load_dotenv()  # Load environment variables from .env file
 class TextGenerationModelFactory(ABC):
     """An abstract base class to load any pre-trained generation model"""
     
-    def __init__(self, temperature: float = 0.8, top_p: float = 0.9):
+    def __init__(self, temperature: float = 0.1, top_p: float = 0.6):
         """In the init method (also called constructor), initialize our class with variables or attributes.
         
         Notes:
@@ -58,6 +58,15 @@ class TextGenerationModelFactory(ABC):
         temperature=0.1, top_p=0.6 — use words in sentence, while reasoning about structure and phrasing (ie: Rep. Jasmine Crockett, a congresswoman from Texas)
         temperature=0.8, top_p=0.9 — more flexible, which helps the model reason across varied sentence structures and phrasing.
 
+        Ideal Values for Property Extraction
+        Recommended: temperature=0.1, top_p=0.6
+
+        This matches your own note: "use words in sentence, while reasoning about structure and phrasing."
+
+        Here is why this is the right balance for slot filling:
+
+        Low temperature (0.1) keeps the model grounded. You want it to copy exact spans from the sentence, not invent paraphrases. A creative model might write "Goldman Sachs analyst" when the sentence says "Goldman Sachs" — that is a slot-filling error.
+        Top-P at 0.6 gives just enough flexibility for the model to handle complex multi-word spans, titles, and edge cases like "Rep. Jasmine Crockett, a congresswoman from Texas" without collapsing to a single dominant token pattern.
 
         """
         self.temperature = temperature
@@ -124,7 +133,7 @@ class TextGenerationModelFactory(ABC):
         elif model_name == 'codestral-22b':
             return Codestral22BTextGenerationModel()
         elif model_name == 'gemma-3-27b-it':
-            return Gemma337bItTextGenerationModel()
+            return Gemma327bItTextGenerationModel()
         elif model_name == 'gpt-oss-20b':
             return GptOss20bTextGenerationModel()
         elif model_name == 'gpt-oss-120b':
@@ -230,7 +239,7 @@ class TextGenerationModelFactory(ABC):
 
         return {"role": "user", "content": content}
     
-    def chat_completion(self, messages: List[Dict], max_tokens: int = None) -> str:
+    def chat_completion(self, messages: List[Dict], max_tokens: int = 1024) -> str:
         """Generate a chat completion response.
         
         Parameters:
@@ -263,7 +272,9 @@ class TextGenerationModelFactory(ABC):
             model=self.model_name,
             temperature=self.temperature,
             top_p=self.top_p,
+            max_tokens=max_tokens,
         )
+        print(f"Usage: {response.usage}")
         return response.choices[0].message.content
     
     def safe_chat_completion(self, messages: List[Dict], idx: int = 0, wait_time: int = 200, max_attempts: int = 3) -> str | None:
@@ -713,7 +724,7 @@ class Codestral22BTextGenerationModel(TextGenerationModelFactory):
         return "codestral-22b"
 
 
-class Gemma337bItTextGenerationModel(TextGenerationModelFactory):
+class Gemma327bItTextGenerationModel(TextGenerationModelFactory):
     def __init__(self):
         super().__init__()
         self.api_name = "NAVI_GATOR"
@@ -725,7 +736,7 @@ class Gemma337bItTextGenerationModel(TextGenerationModelFactory):
         self.model_name = self.__name__()
 
     def __name__(self):
-        return "gemma-3-27b-it"  # <--- FIXED: was gemma-3-37b-it
+        return "gemma-3-27b-it" 
 
 
 class GptOss20bTextGenerationModel(TextGenerationModelFactory):

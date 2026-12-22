@@ -15,40 +15,71 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(script_dir, '../'))
 from metrics import EvaluationMetric
 from data_processing import DataProcessing
-from feature_extraction import SpacyFeatureExtraction
+from feature_extraction import SpacyFeatureExtraction, SentenceTransformerFeatureExtraction
 
-
-def embed_properties(y_df, y_hat_df, col_names):
+def embed_properties(y_df, y_hat_df, col_names, embedding_model_name='spacy_large'):
     """
-    Generate spaCy embeddings for each property column in both y and y_hat DataFrames.
+    Generate SpaCy or Sentence‑Transformer embeddings for each property column
+    in both the ground‑truth (y_df) and the LLM predictions (y_hat_df).
 
     Parameters
     ----------
     y_df : pd.DataFrame
-        Ground truth DataFrame.
+        Ground‑truth dataframe.
     y_hat_df : pd.DataFrame
-        Model prediction DataFrame.
-    col_names : list of str
-        Property columns to embed.
+        LLM‑predicted dataframe.
+    col_names : list[str]
+        The property column names (e.g., ['Source', 'Target', ...]).
+    embedding_model_name : str, optional
+        The embedding model to use (default: 'spacy_large').
 
     Returns
     -------
-    list of dict
-        Each dict contains property_name, y_data, y_hat_data with embeddings attached.
+    list[dict]
+        One dictionary per property containing the embedded dataframes.
     """
     property_results = []
 
+    # ------------------------------------------------------------------
+    # Loop over every property and embed ground‑truth and predictions
+    # ------------------------------------------------------------------
     for col_name in col_names:
         print(f"Embeddings for {col_name}")
 
-        y_spacy_fe = SpacyFeatureExtraction(y_df, col_name)
-        embed_y_df = y_spacy_fe.sentence_embeddings_extraction(attach_to_df=True)
+        # ------------------------------------------------------------------
+        # Ground‑truth embeddings
+        # ------------------------------------------------------------------
+        print(f"\tGround Truth")
+        if embedding_model_name.startswith('st_'):
+            # Sentence‑Transformer path
+            y_fe = SentenceTransformerFeatureExtraction(
+                y_df, col_name, embedding_model_name=embedding_model_name
+            )
+        else:
+            # SpaCy path (default or any spacy_<size> model)
+            y_fe = SpacyFeatureExtraction(
+                y_df, col_name, embedding_model_name=embedding_model_name
+            )
+        embed_y_df = y_fe.sentence_embeddings_extraction(attach_to_df=True)
 
-        y_hat_spacy_fe = SpacyFeatureExtraction(y_hat_df, col_name)
-        embed_y_hat_df = y_hat_spacy_fe.sentence_embeddings_extraction(attach_to_df=True)
+        # ------------------------------------------------------------------
+        # LLM prediction embeddings
+        # ------------------------------------------------------------------
+        print(f"\tLLM Extraction")
+        if embedding_model_name.startswith('st_'):
+            y_hat_fe = SentenceTransformerFeatureExtraction(
+                y_hat_df, col_name, embedding_model_name=embedding_model_name
+            )
+        else:
+            y_hat_fe = SpacyFeatureExtraction(
+                y_hat_df, col_name, embedding_model_name=embedding_model_name
+            )
+        embed_y_hat_df = y_hat_fe.sentence_embeddings_extraction(attach_to_df=True)
 
+        # Sanity‑check that we have the same number of rows
         np.testing.assert_equal(len(embed_y_df), len(embed_y_hat_df))
 
+        # Store the pair of dataframes so that downstream code can compare
         property_results.append({
             'property_name': col_name,
             'y_data': embed_y_df,
@@ -57,35 +88,9 @@ def embed_properties(y_df, y_hat_df, col_names):
 
     return property_results
 
-
 def map_words_to_labels(y_df, y_hat_df, col_name):
     """
     Map word-level predictions to binary classification labels using cosine similarity.
-
-    Compares ground truth to LLM predicted word for a given property column by computing
-    cosine similarity between their embeddings. Each example is assigned a TP, FN, FP,
-    or TN label based on the presence of embeddings and semantic similarity threshold.
-
-    Parameters
-    ----------
-    y_df : pd.DataFrame
-        Ground truth dataframe containing the property column and its embedding column.
-    y_hat_df : pd.DataFrame
-        Predicted dataframe containing the property column and its embedding column.
-    col_name : str
-        Name of the property column to evaluate (e.g., 'Source', 'Target', 'Date', 'Outcome').
-        Expects a corresponding '{col_name} Embedding' column in both dataframes.
-
-    Returns
-    -------
-    tps : list of dict
-        True positives — y and y_hat are both present and cosine similarity >= 0.9.
-    fns : list of dict
-        False negatives — y is present but y_hat is absent or cosine similarity < 0.9.
-    fps : list of dict
-        False positives — y is absent but y_hat is present.
-    tns : list of dict
-        True negatives — both y and y_hat are absent.
     """
     tps = []
     fns = []
@@ -105,7 +110,10 @@ def map_words_to_labels(y_df, y_hat_df, col_name):
                     cs = 1.0 if y_word == y_hat_word else 0.0
                 else:
                     cs = EvaluationMetric.get_cosine_similarity(
-                        y_embed, y_hat_embed, per_row=False, idx=idx
+                        y_embed.reshape(1, -1),
+                        y_hat_embed.reshape(1, -1),
+                        per_row=False,
+                        idx=0
                     )
 
                 if cs >= 0.9:
@@ -117,34 +125,16 @@ def map_words_to_labels(y_df, y_hat_df, col_name):
 
         elif y_embed is None:
             if y_hat_embed is not None:
+                # Note: If y_hat_word == 'PARSE_ERROR', it counts as a False Positive here naturally.
                 fps.append(    {'y_word': y_word, 'y_hat_word': y_hat_word, 'cs': None, 'y': 0, 'y_hat': 1})
             else:
                 tns.append(    {'y_word': y_word, 'y_hat_word': y_hat_word, 'cs': None, 'y': 0, 'y_hat': 0})
 
     return tps, fns, fps, tns
 
-
-def evaluate_properties(property_results, model_name, seed):
+def evaluate_properties(property_results, model_name, seed, parse_error_count, parse_error_rate):
     """
     Compute classification metrics per property column.
-
-    Builds classification report and confusion matrix across
-    Source, Target, Date, and Outcome.
-
-    Parameters
-    ----------
-    property_results : list of dict
-        Output from embed_properties(). Each dict contains
-        property_name, y_data, y_hat_data.
-    model_name : str
-        Name of the model being evaluated.
-    seed : int
-        Random seed used for reproducibility tracking.
-
-    Returns
-    -------
-    pd.DataFrame
-        Metrics summary with one row per property.
     """
     metrics_summary = []
 
@@ -182,6 +172,8 @@ def evaluate_properties(property_results, model_name, seed):
             'seed':               seed,
             'model':              model_name,
             'property':           property_name,
+            'parse_error_count':  parse_error_count,
+            'parse_error_rate':   parse_error_rate,
             'test_accuracy':      eval_report.get('accuracy', None),
             'precision_class_0':  eval_report.get('0', {}).get('precision', None),
             'precision_class_1':  eval_report.get('1', {}).get('precision', None),
@@ -197,15 +189,23 @@ def evaluate_properties(property_results, model_name, seed):
 
     return pd.DataFrame(metrics_summary)
 
-
 if __name__ == "__main__":
     """
-    Usage:
-        python3 evaluate_properties_extraction.py \
-            --y_path classification_results/synthetic-fpb-chronicle2050-yt-news-timebank-mf_climate/extract_properties/seed3/ground_truth/llama-3.1-8b-instant/extracted_properties.csv \
-            --y_hat_path classification_results/synthetic-fpb-chronicle2050-yt-news-timebank-mf_climate/extract_properties/seed3/classification/openai_gpt-oss-120b/extracted_properties.csv \
-            --model_name "openai/gpt-oss-120b" \
-            --seed 3
+
+    # Same file
+    python3 evaluate_properties_extraction.py \
+  --y_path extraction_results/naacl_2026_submission/classification/zero-shot/seed3/gemma-3-27b-it/extracted_properties.csv \
+  --y_hat_path extraction_results/naacl_2026_submission/classification/zero-shot/seed3/gemma-3-27b-it/extracted_properties.csv \
+  --model_name gemma-3-27b-it \
+  --seed 3
+
+    # Diff files
+    python3 evaluate_properties_extraction.py \
+  --y_path extraction_results/naacl_2026_submission/ground_truth/zero-shot/seed3/gpt-oss-120b/extracted_properties.csv \
+  --y_hat_path extraction_results/naacl_2026_submission/classification/zero-shot/seed3/gemma-3-27b-it/extracted_properties.csv \
+  --model_name 'gpt-oss-120b x gemma-3-27b-it' \
+  --seed 3
+    
     """
     print("\n" + "="*50)
     print("PROPERTY EXTRACTION EVALUATION")
@@ -215,36 +215,21 @@ if __name__ == "__main__":
     # 1. Configuration and Arguments
     # ============================================================
     parser = argparse.ArgumentParser(description='Evaluate prediction property extraction.')
-    parser.add_argument(
-        '--y_path',
-        type=str,
-        required=True,
-        help='Path to ground truth CSV relative to base_data_path.'
-    )
-    parser.add_argument(
-        '--y_hat_path',
-        type=str,
-        required=True,
-        help='Path to model predictions CSV relative to base_data_path.'
-    )
-    parser.add_argument(
-        '--model_name',
-        type=str,
-        default='openai/gpt-oss-120b',
-        help='Name of the model being evaluated.'
-    )
-    parser.add_argument(
-        '--seed',
-        type=int,
-        default=7, 
-        help='Random seed for reproducibility tracking.'
-    )
+    parser.add_argument('--y_path', type=str, required=True, help='Path to ground truth CSV.')
+    parser.add_argument('--y_hat_path', type=str, required=True, help='Path to model predictions CSV.')
+    parser.add_argument('--model_name', type=str, default='openai/gpt-oss-120b', help='Model name.')
+    parser.add_argument('--seed', type=int, default=7, help='Random seed.')
+    parser.add_argument('--embedding_model',
+                    default='spacy_large',
+                    choices=['spacy_small', 'spacy_medium', 'spacy_large', 'spacy_transformer',
+                             'st_mpnet_base', 'st_distilroberta', 'st_minilm_l12', 'st_minilm_l6'],
+                    help='SpaCy or Sentence‑Transformer model to use for sentence vectorization.')
     args = parser.parse_args()
 
     base_data_path = DataProcessing.load_base_data_path(script_dir)
 
     # ============================================================
-    # 2. Load Data
+    # 2. Load Data & Calculate Parse Errors
     # ============================================================
     print("\n" + "="*50)
     print("STEP: LOAD DATA")
@@ -259,8 +244,15 @@ if __name__ == "__main__":
     print(f"Ground truth shape    : {y_df.shape}")
     print(f"Model prediction shape: {y_hat_df.shape}")
 
-    # Property columns to evaluate (columns 4 through 8)
-    col_names = y_df.loc[:, ["No Property", "Source", "Target", "Date", "Outcome"]].columns.tolist()
+    # Calculate Parse Error Rate
+    total_rows = len(y_hat_df)
+    parse_error_count = (y_hat_df.get('Parse Status', pd.Series()) == 'PARSE_ERROR').sum()
+    parse_error_rate = parse_error_count / total_rows if total_rows > 0 else 0.0
+
+    print(f"\nParse Error Count: {parse_error_count} / {total_rows}")
+    print(f"Parse Error Rate : {parse_error_rate:.2%}")
+
+    col_names = y_df.loc[:, ["Source", "Target", "Date", "Outcome"]].columns.tolist()
     print(f"Property columns: {col_names}")
 
     # ============================================================
@@ -270,7 +262,10 @@ if __name__ == "__main__":
     print("STEP: EMBED PROPERTIES")
     print("="*50)
 
-    property_results = embed_properties(y_df, y_hat_df, col_names)
+    # 👉 New: supply the embedding model selected on the CLI
+    property_results = embed_properties(
+        y_df, y_hat_df, col_names, embedding_model_name=args.embedding_model
+    )
 
     # ============================================================
     # 4. Evaluate Properties
@@ -278,8 +273,7 @@ if __name__ == "__main__":
     print("\n" + "="*50)
     print("STEP: EVALUATE PROPERTIES")
     print("="*50)
-
-    metrics_summary_df = evaluate_properties(property_results, args.model_name, args.seed)
+    metrics_summary_df = evaluate_properties(property_results, args.model_name, args.seed, parse_error_count, parse_error_rate)
     print(f"\nMetrics Summary:\n{metrics_summary_df}\n")
 
     # ============================================================
@@ -289,35 +283,19 @@ if __name__ == "__main__":
     print("STEP: SAVE RESULTS")
     print("="*50)
 
-    # Extract dataset folder name from y_path
-    # e.g., "extract_properties/ground_truth/synthetic-fpb-.../llama.../extracted_properties.csv"
-    # -> "synthetic-fpb-..."
-    path_parts = args.y_path.split('/')
-    # print(f"PATH PARTS: {type(path_parts)}, {path_parts}, \n\n{path_parts[1]}\n\n{path_parts[:-1]}")
-    # dataset_folder = path_parts[1] + path_parts[2]
+    path_parts = args.y_hat_path.split('/')
     dataset_folders = path_parts[:-4]
     dataset_folder = '/'.join(dataset_folders)
-
-    # Replace "/" with "_" in model name to avoid nested folder creation
-    # e.g., "openai/gpt-oss-120b" -> "openai_gpt-oss-120b"
     clean_model_name = args.model_name.replace('/', '_')
 
     eval_save_path = os.path.join(
-        base_data_path,
-        dataset_folder,
-        'classification',
-        f'seed{args.seed}',
-        clean_model_name
+        base_data_path, dataset_folder, f'seed{args.seed}', clean_model_name, args.embedding_model
     )
     os.makedirs(eval_save_path, exist_ok=True)
 
     DataProcessing.save_to_file(
-        metrics_summary_df,
-        path=eval_save_path,
-        prefix=f'metrics_summary_{clean_model_name}',
-        save_file_type='csv',
-        include_version=True
+        metrics_summary_df, path=eval_save_path, prefix=f'metrics_summary_{clean_model_name}_{args.embedding_model}',
+        save_file_type='csv', include_version=True
     )
-
     print(f"✓ Saved metrics summary to: {eval_save_path}")
     print("\n✓ Evaluation complete!")

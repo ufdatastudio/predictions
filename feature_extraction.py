@@ -27,10 +27,10 @@ class FeatureExtractionFactory(ABC):
         self.col_name_to_vectorize = col_name_to_vectorize
         self.type_of_df = type_of_df
         self.vectorizer = None
-    
+
     def __name__(self):
         return self.__class__.__name__
-    
+
     def extract_text_to_vectorize(self):
         text_to_vectorize = DataProcessing.df_to_list(self.df_to_vectorize, self.col_name_to_vectorize, self.type_of_df)
         return text_to_vectorize
@@ -38,7 +38,7 @@ class FeatureExtractionFactory(ABC):
     def word_feature_extraction(self):
         pass
 
-    def sentence_feature_extraction(self):
+    def sentence_embeddings_extraction(self):
         pass
 
     def feature_scores(self):
@@ -52,7 +52,6 @@ class TfidfFeatureExtraction(FeatureExtractionFactory):
 
     def word_feature_extraction(self, max_features: int):
         """Vectorize the predictions DataFrame using a TfidfVectorizer for word features
-        
         Returns:
         scipy.sparse._csr.csr_matrix
             A sparse matrix containing the vectorized word features
@@ -61,9 +60,8 @@ class TfidfFeatureExtraction(FeatureExtractionFactory):
         self.vectorizer = TfidfVectorizer(max_features=max_features)
         text_to_vectorize = self.extract_text_to_vectorize()
         vectorized_features = self.vectorizer.fit_transform(text_to_vectorize)
-        
         return vectorized_features
-    
+
     def feature_scores(self, max_features: int) -> pd.DataFrame:
         """Get the TF-IDF scores for the predictions"""
 
@@ -76,28 +74,34 @@ class TfidfFeatureExtraction(FeatureExtractionFactory):
 
         # Create a DataFrame to visualize the TF-IDF scores
         tfidf_df = pd.DataFrame(dense_matrix, columns=feature_names)
-        
         # Add the actual sentences and prediction labels to the DataFrame
         sentence_label_tfidf_df = DataProcessing.include_sentence_and_label(tfidf_df, self.df_to_vectorize)
 
         return sentence_label_tfidf_df
-    
+
 class SpacyFeatureExtraction(FeatureExtractionFactory):
     """An extension of the abstract base class called FeatureExtractionFactory"""
 
     def __name__(self):
         return "Spacy Feature Extraction"
-    
-    def __init__(self, df_to_vectorize: pd.DataFrame, col_name_to_vectorize: str = None, type_of_df: str = "Standard"):
+
+    def __init__(self, df_to_vectorize: pd.DataFrame, col_name_to_vectorize: str = None, type_of_df: str = "Standard", embedding_model_name: str = "spacy_large"):
         super().__init__(df_to_vectorize, col_name_to_vectorize, type_of_df)
-        self.nlp = spacy.load("en_core_web_lg")  # Load a SpaCy model with word vectors
-    
+        self.embedding_model_name = embedding_model_name
+        self.embedding_models = {
+            'spacy_small': "en_core_web_sm",
+            'spacy_medium': "en_core_web_md",
+            'spacy_large': "en_core_web_lg",
+            'spacy_transformer': "en_core_web_trf",
+        }
+        self.nlp = spacy.load(self.embedding_models[self.embedding_model_name])
+
     def update_features_count_old(self, label, label_counts):
         """
         Increment and return the count for a given label (NOUN, ORG) in this document. The purpose is so we can collect every feature,
         especially those features with same type (NOUN, ORG) instead of only one of them. For ex, NOUN_n corresponds to 
         n having that many number of NOUNs in at least one sentence. So, say sentence 7 has the maximum number of nouns (across 
-        all sentences) to be three), then you’ll get NOUN_1, NOUN_2, NOUN_3.
+        all sentences) to be three), then you'll get NOUN_1, NOUN_2, NOUN_3.
 
         It's a helper function to extract_features().
 
@@ -107,7 +111,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
             The POS or NER tag
         label_counts : `dict`
             Dictionary mapping labels to their current count for this document
-        
         Returns:
         --------
         int
@@ -125,10 +128,8 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         -----------
         disable_components : `list`
             A list of components to disable in the SpaCy pipeline.
-        
         batch_size : `int`
             The batch size for processing the data.
-          
         visualize : `bool`
             Show the entities using Spacy visualizations.
 
@@ -146,7 +147,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         dependencies = []
         is_stop_words = []
         pos_features_df = pd.DataFrame()
-        
         data = self.extract_text_to_vectorize()
         pos_label_counts = defaultdict(int) # RESET for this doc!
 
@@ -165,7 +165,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
                 is_stop_word = token.is_stop
                 new_count_for_label = self.update_features_count(label, pos_label_counts) # Update count
                 unique_label = f"{label}_{new_count_for_label}" # Give label the new count (ie: noun_1, noun_2, etc)
-                
                 sentences.append(doc)
                 words.append(text)
                 labels.append(label)
@@ -173,7 +172,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
                 lemmas.append(lemma)
                 dependencies.append(dependency)
                 is_stop_words.append(is_stop_word)  
-            
             # Add a free row with no entry for every new sentence
             sentences.append("")
             words.append("")
@@ -190,8 +188,43 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         pos_features_df["Lemmas"] = lemmas
         pos_features_df["Dependencies"] = dependencies
         pos_features_df["Stop Word"] = is_stop_words
-                
         return pos_features_df
+
+    
+    def segment_sentences(
+    self,
+    texts: list[str],
+    batch_size: int = 50
+    ) -> list[list[str]]:
+        """
+        Segment documents into sentences using spaCy.
+
+        Returns
+        -------
+        list[list[str]]
+            One list of sentences per document.
+        """
+
+        segmented_documents = []
+
+        for doc in tqdm(
+            self.nlp.pipe(
+                texts,
+                batch_size=batch_size,
+                disable=["ner"]
+            ),
+            total=len(texts),
+            desc="Segmenting documents"
+        ):
+            sentences = [
+                sent.text.strip()
+                for sent in doc.sents
+                if sent.text.strip()
+            ]
+
+            segmented_documents.append(sentences)
+
+        return segmented_documents
     
     def extract_ner_features_old(self, disable_components: list, batch_size: int = 50, visualize: bool = False) -> pd.DataFrame:
         """
@@ -201,10 +234,8 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         -----------
         disable_components : `list`
             A list of components to disable in the SpaCy pipeline.
-        
         batch_size : `int`
             The batch size for processing the data.
-          
         visualize : `bool`
             Show the entities using Spacy visualizations.
 
@@ -214,7 +245,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
             A dataframe containing the NER features: term, NER label, unique NER label, start character, and end character
         """
         # print(f"Pipeline: {self.nlp.pipe_names}")
-        
         sentences = []
         words = []
         labels = []
@@ -255,16 +285,14 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
             unique_labels.append("")
             start_chars.append("")
             end_chars.append("")
-        
         ner_features_df["Sentence"] = sentences
         ner_features_df["Term"] = words
         ner_features_df["NER Label"] = labels
         ner_features_df["Unique NER Label"] = unique_labels
         ner_features_df["Start Char"] = start_chars
         ner_features_df["End Char"] = end_chars
-                
         return ner_features_df
-    
+
     def extract_features_old(self, disable_components: list, batch_size: int = 50, visualize: bool = False) -> tuple[list]:
         """
         Extract features (Part-of-Speech (POS) tags and Named Entities Recognition (NER)) using the provided SpaCy NLP model.
@@ -273,10 +301,8 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         -----------
         disable_components : `list`
             A list of components to disable in the SpaCy pipeline.
-        
         batch_size : `int`
             The batch size for processing the data.
-          
         visualize : `bool`
             Show the entities using Spacy visualizations.
 
@@ -318,7 +344,6 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
             tags.append(doc_tags)
             # if doc_i <= 1:
             #     print()
-            
             """Extract NERs"""
             doc_entities = []
             ner_label_counts = defaultdict(int) # RESET for this doc!
@@ -336,7 +361,7 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
             #     print()
 
         return all_pos_tags, tags, all_ner_tags, entities
-   
+
     # ------------------------------------------------------------------
     # Helper
     # ------------------------------------------------------------------
@@ -630,17 +655,16 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         pos_df = self.extract_pos_features(disable_components, batch_size, visualize)
         ner_df = self.extract_ner_features(disable_components, batch_size, visualize)
         return pos_df, ner_df
-    
+
     # ------------------------------------------------------------------
     # Legacy alias (not strictly NumPy‑docstring compliant)
     # ------------------------------------------------------------------
     def extract_pos_ner_features(self, *args, **kwargs):
         """Alias to preserve backward compatibility. Returns as (pos_df, ner_df)"""
         return self.extract_features(*args, **kwargs)
-    
+
     def word_feature_extraction(self):
         """Extract word vector embeddings using Spacy
-        
         Returns:
         list
             A list containing the word vector embeddings
@@ -648,245 +672,228 @@ class SpacyFeatureExtraction(FeatureExtractionFactory):
         sentences = self.extract_text_to_vectorize()
         word_features = []
 
-        for sentence in sentences:
-                doc = self.nlp(sentence)
-                vectors = [token.vector for token in doc if not token.is_stop and not token.is_punct and token.has_vector]
-                if vectors:
-                    mean_vector = np.mean(vectors, axis=0)
-                else:
-                    mean_vector = np.zeros((self.nlp.meta['vectors']['width'],), dtype=float)
-                word_features.append(mean_vector)
+        for i, sentence in enumerate(tqdm(sentences, desc="Extracting word features")):
+            if i < 7:
+                print(f"{i+1}. {sentence}")
+            doc = self.nlp(sentence)
+            vectors = [token.vector for token in doc if not token.is_stop and not token.is_punct and token.has_vector]
+            if vectors:
+                mean_vector = np.mean(vectors, axis=0)
+            else:
+                mean_vector = np.zeros((self.nlp.meta['vectors']['width'],), dtype=float)
+            word_features.append(mean_vector)
             
         return np.array(word_features)  # Ensuring it returns a 2D array with consistent dimensions
 
+    def word_embeddings_extraction(
+        self, 
+        tokenized_words_with_metadata_df: pd.DataFrame = None,
+        reorder_cols: list[str] = ["Base Sentence", "Word", "Word Embedding", "Ground Truth"]
+    ) -> pd.DataFrame:
+
+        if tokenized_words_with_metadata_df is None:
+            tokenized_words_with_metadata_df = self.split_words_in_sentence()
+
+        rows = []
+
+        for _, row in tqdm(tokenized_words_with_metadata_df.iterrows(), 
+                        total=len(tokenized_words_with_metadata_df),
+                        desc="Embedding words"):
+
+            word = row["Word"]
+            doc = self.nlp(word)
+
+            if len(doc) > 0 and doc[0].has_vector:
+                embedding = doc[0].vector
+            else:
+                embedding = np.zeros(self.nlp.meta["vectors"]["width"], dtype=float)
+
+            row_dict = row.to_dict()
+            row_dict["Word Embedding"] = embedding
+
+            rows.append(row_dict)
+
+        df = pd.DataFrame(rows)
+
+        if reorder_cols is not None:
+            existing_reorder_cols = [c for c in reorder_cols if c in df.columns]
+            remaining_cols = [c for c in df.columns if c not in existing_reorder_cols]
+            df = df[existing_reorder_cols + remaining_cols]
+
+        return df
+
     def sentence_embeddings_extraction(self, attach_to_df: bool = True):
-        """Extract sentence (Doc) vector embeddings (sentence to numbers) using Spacy
-        
-        Returns:
-        np.array(n_sentences, vector_dim=300)
-            A np.array(n_sentences, vector_dim=300) containing the sentence vector embeddings
-        """
+        """Extract sentence (Doc) vector embeddings using SpaCy"""
         text_to_vectorize = self.extract_text_to_vectorize()
         sentence_embeddings = []
-
-        for sentence in tqdm(text_to_vectorize):
+        
+        # Check if using transformer model
+        is_transformer = self.embedding_model_name == 'spacy_transformer'
+        
+        # Debug: Check what components are in the pipeline
+        print(f"Pipeline components: {self.nlp.pipe_names}")
+        
+        for idx, sentence in enumerate(tqdm(text_to_vectorize)):
             if not isinstance(sentence, float) and pd.notna(sentence):
                 doc = self.nlp(sentence)
-                sentence_embeddings.append(doc.vector)
+                
+                if is_transformer:
+                    try:
+                        # Method 1: Try using doc._.trf_data
+                        if hasattr(doc._, 'trf_data') and doc._.trf_data is not None:
+                            tensors = doc._.trf_data.tensors
+                            if len(tensors) > 0 and tensors[0].numel() > 0:
+                                embedding = tensors[0].mean(dim=0).cpu().numpy()
+                                if idx < 3:  # Debug first few
+                                    print(f"Method 1 success - embedding shape: {embedding.shape}")
+                            else:
+                                raise ValueError("Empty tensors")
+                        else:
+                            raise ValueError("No trf_data")
+                            
+                    except Exception as e1:
+                        # Method 2: Manual token averaging
+                        try:
+                            if idx < 3:
+                                print(f"Method 1 failed ({e1}), trying Method 2: manual token vectors")
+                            
+                            token_vectors = []
+                            for token in doc:
+                                if token.has_vector and token.vector.shape[0] > 0:
+                                    token_vectors.append(token.vector)
+                            
+                            if token_vectors:
+                                embedding = np.mean(token_vectors, axis=0)
+                                if idx < 3:
+                                    print(f"Method 2 success - embedding shape: {embedding.shape}")
+                            else:
+                                raise ValueError("No token vectors available")
+                                
+                        except Exception as e2:
+                            if idx < 3:
+                                print(f"Method 2 also failed ({e2}), using zeros")
+                            embedding = np.zeros(768)
+                else:
+                    # For non-transformer models
+                    embedding = doc.vector
+                    if embedding.shape[0] == 0:
+                        if idx < 3:
+                            print(f"WARNING: Empty embedding for: {sentence[:50]}")
+                
+                sentence_embeddings.append(embedding)
             else:
-                sentence_embeddings.append(None)
+                # For invalid sentences
+                if is_transformer:
+                    sentence_embeddings.append(np.zeros(768))
+                else:
+                    expected_size = self.nlp.meta.get('vectors', {}).get('width', 300)
+                    sentence_embeddings.append(np.zeros(expected_size))
 
         if attach_to_df:
             self.df_to_vectorize[f"{self.col_name_to_vectorize} Embedding"] = sentence_embeddings
             return self.df_to_vectorize
         else:
-            clean_embeddings = []
-            for embedding in sentence_embeddings:
-                if embedding is not None:
-                    clean_embeddings.append(embedding)
-            embeddings_array = np.array(clean_embeddings)
-            return embeddings_array
-                
+            clean_embeddings = [emb for emb in sentence_embeddings if emb is not None]
+            return np.array(clean_embeddings)
+
     def word_feature_scores(self):
         """Get the word vector embeddings for the predictions"""
 
         sentence_embeddings = self.word_feature_extraction()
         return sentence_embeddings
-    
-    def sentence_to_word_via_spacy(self):
-        """Convert sentences to words"""
-        
-        words = []
-        sentences = self.extract_text_to_vectorize()
 
-        for sentence in tqdm(sentences):
-
-            doc = self.nlp(sentence)
-            for token in doc:
-                # print(token.text)
-                words.append(token.text)
-            words.append(" ")
-        return words
-             
     def pre_sequence_labeling_coversion(self):
-        
         words = self.sentence_to_word_via_spacy()
-        
         words_df = pd.DataFrame(words, columns=['Word'])
         words_df['Word Label'] = np.where(words_df['Word'] == ' ', ' ', 'O')
-        
         return words_df
-    
-    def split_words_in_sentence(self):
-        """Convert sentences to split as words"""
-        
-        word_split_sentences = []
-        sentences = self.extract_text_to_vectorize()
 
-        for sentence in tqdm(sentences):
-            words = []
+    def split_words_in_sentence(self, columns_to_keep: list[str] = None) -> pd.DataFrame:
+        """
+        Convert sentences into DataFrame where each row = one word, preserving selected columns
+        """
+        rows = []
+
+        data = self.df_to_vectorize
+
+        # Default: keep all columns
+        if columns_to_keep is None:
+            columns_to_keep = list(data.columns)
+
+        for idx, row in tqdm(data.iterrows(), total=len(data), desc="Tokenizing sentences"):
+            sentence = row[self.col_name_to_vectorize]
 
             doc = self.nlp(sentence)
+            sentence_tokens = []
+
             for token in doc:
-                # print(token.text)
-                words.append(token.text)
-            word_split_sentences.append(words)
-        return word_split_sentences
+                word = token.text
+                sentence_tokens.append(word)
+
+                row_dict = {
+                    self.col_name_to_vectorize: sentence,
+                    "Word": word
+                }
+
+                # Keep additional columns
+                for col in columns_to_keep:
+                    if col not in row_dict:
+                        row_dict[col] = row[col]
+
+                rows.append(row_dict)
+        tokenized_words_with_metadata_df = pd.DataFrame(rows)
+
+        return tokenized_words_with_metadata_df
     
-
-    def split_into_sentences(self, sentence_col_name) -> pd.DataFrame:
-        """
-        Split a text column into sentence-level rows using spaCy sentence
-        boundary detection, with progress tracking.
-
-        Parameters
-        ----------
-        sentence_col_name : str
-            Name of the output column that will contain individual sentences.
-
-        Returns
-        -------
-        pd.DataFrame
-            A new DataFrame where each row corresponds to a single sentence.
-            All non-text columns are duplicated to preserve row-level metadata.
-
-        Notes
-        -----
-        - The original DataFrame stored in ``self.df_to_vectorize`` is not modified.
-        - Sentence segmentation is performed using spaCy's built-in sentence
-        boundary detection.
-        - Progress is displayed using ``tqdm``.
-        """
-        df = self.df_to_vectorize.copy()
-        text_column = self.col_name_to_vectorize
-
-        sentence_lists = []
-
-        for text in tqdm(
-            df[text_column],
-            total=len(df),
-            desc="Splitting into sentences"
-        ):
-            sentences = []
-
-            if isinstance(text, str) and text.strip():
-                doc = self.nlp(text)
-                for sent in doc.sents:
-                    sentences.append(sent.text.strip())
-
-            sentence_lists.append(sentences)
-
-        df[sentence_col_name] = sentence_lists
-        df = df.explode(sentence_col_name).reset_index(drop=True)
-
-        return df
-
-
-class RobertaFeatureExtraction(FeatureExtractionFactory):
-    """An extension of the abstract base class called FeatureExtractionFactory"""
-
-    def __name__(self):
-        return "Roberta Feature Extraction"
-    
-    def __init__(self):
-        # super().__init__(df_to_vectorize, col_name_to_vectorize, type_of_df)
-        self.tokenizer = RobertaTokenizer.from_pretrained('roberta-large-mnli')
-        self.model = RobertaForSequenceClassification.from_pretrained('roberta-large-mnli')
-    
-    def extract_entailment_features(self, predictions: list, observations: list) -> pd.DataFrame:
-        entailment_outcome = {}
-        entailment_predictions = []
-        entailment_observations = []
-        entailment_labels = []
-
-        self.model.eval()
-
-        for prediction in tqdm(predictions[:3]):
-            for observation in observations[:33]:
-
-                # Tokenize the input pair and get the model's prediction
-                with torch.no_grad():
-                    inputs = self.tokenizer(prediction, observation, return_tensors='pt')
-                    outputs = self.model(**inputs)
-                    logits = outputs.logits
-                    
-                    # The model outputs logits for three classes. We take the one with the highest score.
-                    predicted_class_id = torch.argmax(logits).item()
-
-                # The model's config has a mapping from class ID to label
-                # For roberta-large-mnli: 0 -> contradiction, 1 -> neutral, 2 -> entailment
-                entailment_label = self.model.config.id2label[predicted_class_id]
-                entailment_predictions.append(prediction)
-                entailment_observations.append(observation)
-                entailment_labels.append(entailment_label)
-        
-        # print(len(predictions), len(observations), len(entailment_labels))
-        entailment_outcome["Prediction"] = entailment_predictions
-        entailment_outcome["Observation"] = entailment_observations
-        entailment_outcome["Entailment Label"] = entailment_labels
-        entailment_df = pd.DataFrame(entailment_outcome)
-
-        return entailment_df
-
 class SentenceTransformerFeatureExtraction(FeatureExtractionFactory):
     """An extension of the abstract base class called FeatureExtractionFactory"""
 
     def __name__(self):
         return "SentenceTransformer Feature Extraction"
-    
-    def __init__(self, df_to_vectorize: pd.DataFrame, col_name_to_vectorize: str = None, type_of_df: str = "Standard"):
+
+    def __init__(
+        self,
+        df_to_vectorize: pd.DataFrame,
+        col_name_to_vectorize: str = None,
+        type_of_df: str = "Standard",
+        embedding_model_name: str = "st_distilroberta"
+    ):
         super().__init__(df_to_vectorize, col_name_to_vectorize, type_of_df)
-        self.model = SentenceTransformer('all-MiniLM-L6-v2')
 
-    def sentence_feature_extraction(self):
-        """Extract sentence vector embeddings (sentence to numbers) using SentenceTransformer
-        
-        Returns:
-        np.array(n_sentences, vector_dim=300)
-            A np.array(n_sentences, vector_dim=300) containing the sentence vector embeddings
+        self.embedding_models = {
+            'st_mpnet_base': 'sentence-transformers/all-mpnet-base-v2',
+            'st_distilroberta': 'sentence-transformers/all-distilroberta-v1',
+            'st_minilm_l12': 'sentence-transformers/all-MiniLM-L12-v2',
+            'st_minilm_l6': 'sentence-transformers/all-MiniLM-L6-v2',
+        }
+
+        self.embedding_model_name = embedding_model_name
+        model_name = self.embedding_models[self.embedding_model_name]
+
+        # Load model
+        self.st = SentenceTransformer(model_name)
+
+    def sentence_embeddings_extraction(self, attach_to_df: bool = True):
         """
-        text_to_vectorize = self.extract_text_to_vectorize()
-        sentence_embeddings = []
-        # count = 0
-        for sentence in tqdm(text_to_vectorize):
-            sentence_embedding = self.model.encode(sentence)
-            # if count <= 2:
-            #     print(f"Doc {count}: Tokens: {len(doc)}\n   Sentence: {doc}")
-            #     count += 1
-            sentence_embeddings.append(sentence_embedding)            
-        return np.array(sentence_embeddings)
-    
-class BertFeatureExtraction(FeatureExtractionFactory):
-    """An extension of the abstract base class called FeatureExtractionFactory"""
+        Extract sentence embeddings using SentenceTransformer
 
-    def __name__(self):
-        return "BERT Feature Extraction"
-    
-    def __init__(self, df_to_vectorize: pd.DataFrame, col_name_to_vectorize: str = None, type_of_df: str = "Standard"):
-        super().__init__(df_to_vectorize, col_name_to_vectorize, type_of_df)
-        self.tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
-        self.model = BertModel.from_pretrained("bert-base-uncased")
+        Parameters
+        ----------
+        attach_to_df : bool, default True
+            If True, attach embeddings to dataframe. Otherwise return numpy array
 
-    def sentence_feature_extraction(self):
-        """Extract sentence vector embeddings (sentence to numbers) using BERT
-        
-        Returns:
-        np.array(n_sentences, vector_dim=300)
-            A np.array(n_sentences, vector_dim=300) containing the sentence vector embeddings
+        Returns
+        -------
+        pd.DataFrame or np.ndarray
         """
+
         text_to_vectorize = self.extract_text_to_vectorize()
-        sentence_embeddings = []
-        # count = 0
-        for sentence in tqdm(text_to_vectorize):
-            encoded_input = self.tokenizer(sentence, return_tensors='pt')
-            # Get hidden states from BERT
-            with torch.no_grad():
-                output = self.model(**encoded_input)
-                
-                # Extract embeddings for [CLS] token
-                sentence_embedding = output.last_hidden_state[:, 0, :].squeeze()
-            sentence_embeddings.append(sentence_embedding)            
-        return np.array(sentence_embeddings)
 
+        # ✅ Core operation (from docs)
+        embeddings = self.st.encode(text_to_vectorize, show_progress_bar=True)
 
-
+        if attach_to_df:
+            self.df_to_vectorize[f"{self.col_name_to_vectorize} Embedding"] = list(embeddings)
+            return self.df_to_vectorize
+        else:
+            return embeddings
