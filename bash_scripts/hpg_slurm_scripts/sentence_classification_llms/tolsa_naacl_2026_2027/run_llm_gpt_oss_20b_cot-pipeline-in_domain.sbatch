@@ -1,5 +1,4 @@
 #!/bin/bash
-
 #SBATCH --job-name=llm_gpt_oss_20b_cot
 #SBATCH --output=logs/llm_pipeline/logs_%x_%j.out
 #SBATCH --error=logs/llm_pipeline/logs_%x_%j.err
