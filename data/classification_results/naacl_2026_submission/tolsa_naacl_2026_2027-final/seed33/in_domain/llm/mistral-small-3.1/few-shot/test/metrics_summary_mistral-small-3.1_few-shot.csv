@@ -1,0 +1,2 @@
+seed,model,train_accuracy,val_accuracy,test_accuracy,precision_class_0,precision_class_1,recall_class_0,recall_class_1,f1_class_0,f1_class_1,tn,fp,fn,tp,roc_auc,pr_auc
+33,mistral-small-3.1,,,0.8366931755132236,0.90625,0.782494241526818,0.764517278232989,0.9146153846153846,0.8293719806763286,0.8434119524738429,2146,661,222,2378,0.8395663314241868,0.756739159596437
