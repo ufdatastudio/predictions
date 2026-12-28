@@ -29,7 +29,7 @@ BATCH_SIZE = 10
 STOP_AFTER = None
 
 
-def load_dataset(base_data_path, dataset_name):
+def load_dataset(base_data_path, dataset_name, text_column="Base Sentence"):
     """
     Load a dataset from a CSV or Excel file into a pandas DataFrame.
 
@@ -39,6 +39,9 @@ def load_dataset(base_data_path, dataset_name):
         The root data directory path.
     dataset_name : str
         The relative path to the dataset CSV or Excel file.
+    text_column : str, optional
+        The column containing the text to extract properties from.
+        Defaults to "Base Sentence".
 
     Returns
     -------
@@ -52,6 +55,7 @@ def load_dataset(base_data_path, dataset_name):
     data_path = os.path.join(base_data_path, dataset_name)
 
     print(f"Dataset path: {dataset_name}")
+    print(f"Text column: {text_column}")
 
     suffix = Path(data_path).suffix.lower()
 
@@ -71,12 +75,14 @@ def load_dataset(base_data_path, dataset_name):
         header_row = None
 
         for idx, row in raw_df.iterrows():
-            if row.astype(str).str.strip().eq("Base Sentence").any():
+            if row.astype(str).str.strip().eq(text_column).any():
                 header_row = idx
                 break
 
         if header_row is None:
-            raise ValueError("Could not find 'Base Sentence' header row.")
+            raise ValueError(
+                f"Could not find '{text_column}' header row."
+            )
 
         df = DataProcessing.load_from_file(
             data_path,
@@ -87,15 +93,15 @@ def load_dataset(base_data_path, dataset_name):
     else:
         raise ValueError(f"Unsupported file type: {suffix}")
 
-    if "Base Sentence" not in df.columns:
+    if text_column not in df.columns:
         raise ValueError(
-            f"'Base Sentence' column not found. "
+            f"'{text_column}' column not found. "
             f"Available columns: {list(df.columns)}"
         )
 
-    # Keep Base Sentence plus metadata columns used for sampling and row-level dataset name
+    # Keep the text column plus metadata columns used for sampling and row-level dataset name
     keep_cols = [
-        "Base Sentence"
+        text_column
     ] + [
         c for c in ["Dataset Name", "Ground Truth"]
         if c in df.columns
@@ -104,7 +110,7 @@ def load_dataset(base_data_path, dataset_name):
     df = df[keep_cols].copy()
 
     # Remove empty rows
-    df = df.dropna(subset=["Base Sentence"])
+    df = df.dropna(subset=[text_column])
 
     df = df.reset_index(drop=True)
 
@@ -907,7 +913,8 @@ if __name__ == "__main__":
     elif args.dataset_path is not None:
         df = load_dataset(
             base_data_path,
-            args.dataset_path
+            args.dataset_path,
+            args.text_column
         )
 
         dataset_basename = (

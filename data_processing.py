@@ -6,6 +6,8 @@ import json
 import numpy as np
 import pandas as pd
 
+import xml.etree.ElementTree as ET
+
 from tqdm import tqdm
 from spacy import displacy
 
@@ -1141,49 +1143,121 @@ class DataProcessing:
         else:
             raise ValueError(f"Unsupported file type: {save_file_type}. Choose from [json, csv, png]")
 
-    def load_from_file(path: str, 
-                    file_type: str = 'csv', 
-                    sep = ",", 
-                    encoding = 'utf-8',
-                    **kwargs
-                    ):
-        """Load data from directory
-        
+    def parse_Bible(path: str) -> pd.DataFrame:
+        """Parse a CES/TEI XML Bible file into verse records."""
+        tree = ET.parse(path)
+        root = tree.getroot()
+
+        records = []
+        for seg in root.iter("seg"):
+            verse_id = seg.get("id", "")
+            verse_text = "".join(seg.itertext()).strip()
+
+            # IDs follow the format: 'b.BOOK.CHAPTER.VERSE' (e.g., 'b.GEN.1.1')
+            parts = verse_id.split(".")
+            book = parts[1] if len(parts) > 1 else None
+            chapter = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
+            verse = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
+
+            records.append({
+                "verse_id": verse_id,
+                "book": book,
+                "chapter": chapter,
+                "verse": verse,
+                "text": verse_text,
+            })
+
+        return pd.DataFrame(records)
+
+    def load_from_file(
+        path: str,
+        file_type: str = "csv",
+        sep=",",
+        encoding="utf-8",
+        is_bible: bool = False,
+        **kwargs,
+    ):
+        """Load data from directory.
+
         Parameters
         ----------
         path : str
             Directory path where the file will be loaded from.
         file_type : str
-            File types such as json, csv, etc
+            File types such as json, csv, xml, etc.
         sep : str
-            Delimiter for CSV files
+            Delimiter for CSV files.
         encoding : str
-            File encoding
+            File encoding.
         **kwargs
-            Additional keyword arguments passed to pd.read_csv()
-            (e.g., header=None, names=['col1', 'col2'], dtype=...)
-        
+            Additional keyword arguments passed to loader functions.
+
         Returns
         -------
-        pd.DataFrame
-            Loaded dataframe
+        pd.DataFrame or tuple or list
+            Loaded dataframe for tabular/xml formats, lines for txt,
+            or (audio_signal, sample_rate) for audio.
         """
-        
-        if file_type == 'csv': 
+        file_type_clean = file_type.lower().lstrip(".")
+
+        if file_type_clean == "csv":
             df = pd.read_csv(path, sep=sep, encoding=encoding, **kwargs)
             return df
-        elif file_type == 'xlsx': 
+
+        elif file_type_clean == "xlsx":
             df = pd.read_excel(path, **kwargs)
             return df
-        elif file_type == 'json':
+
+        elif file_type_clean == "json":
             data = pd.read_json(path)
             df = pd.DataFrame(data)
             return df
-        elif file_type in ['txt', 'tokens']:
-            with open(path, 'r', encoding=encoding) as f:
+
+        elif file_type_clean in ["txt", "tokens"]:
+            with open(path, "r", encoding=encoding) as f:
                 return f.readlines()
+
+        elif file_type_clean == "xml":
+            # Parse CES/TEI XML Bible format
+            tree = ET.parse(path)
+            root = tree.getroot()
+
+            records = []
+            # Find all verse segment tags (<seg type="verse">)
+            for seg in root.iter("seg"):
+                verse_id = seg.get("id", "")
+                verse_text = "".join(seg.itertext()).strip()
+
+                # IDs follow the format: 'b.BOOK.CHAPTER.VERSE' (e.g., 'b.GEN.1.1')
+                parts = verse_id.split(".")
+                book = parts[1] if len(parts) > 1 else None
+                chapter = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
+                verse = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
+
+                records.append({
+                    "verse_id": verse_id,
+                    "book": book,
+                    "chapter": chapter,
+                    "verse": verse,
+                    "text": verse_text,
+                })
+
+            df = pd.DataFrame(records)
+            return df
+
+        elif file_type_clean in ["audio", "mp3", "wav", "flac", "ogg", "m4a", "aac"]:
+            import librosa
+
+            audio_signal, sample_rate = librosa.load(
+                path,
+                sr=kwargs.pop("sr", None),
+                mono=kwargs.pop("mono", True),
+                **kwargs,
+            )
+            return audio_signal, sample_rate
+
         else:
-            return 'Did not properly load'
+            return "Did not properly load"
 
     def get_latest_file(directory: str, prefix: str, file_type: str = 'csv') -> str:
         """
