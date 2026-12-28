@@ -26,7 +26,7 @@ echo "============================================================"
 echo "Model: $MODEL_NAME"
 echo "Prompt: $PROMPT_TYPE"
 echo "Experiment: $EXPERIMENT"
-echo "Seeds: 3 7 33"
+echo "Seeds: 7"
 echo "Split: test"
 echo "============================================================"
 

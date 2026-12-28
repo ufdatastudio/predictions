@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=llm_gpt_oss_20b_zero
-#SBATCH --output=logs/llm_pipeline_spacy_large/logs_%x_%j.out
-#SBATCH --error=logs/llm_pipeline_spacy_large/logs_%x_%j.err
+#SBATCH --output=logs/llm_pipeline/logs_%x_%j.out
+#SBATCH --error=logs/llm_pipeline/logs_%x_%j.err
 #SBATCH --time=24:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -31,7 +31,7 @@ echo "Experiment: $EXPERIMENT"
 echo "============================================================"
 
 for SEED in 3 7 33; do
-    for SPLIT in val test; do
+    for SPLIT in test; do
         DATASET="${BASE_RESULTS}/seed${SEED}/in_domain/splits/x_y_${SPLIT}_set.csv"
 
         if [[ ! -f "$DATASET" ]]; then

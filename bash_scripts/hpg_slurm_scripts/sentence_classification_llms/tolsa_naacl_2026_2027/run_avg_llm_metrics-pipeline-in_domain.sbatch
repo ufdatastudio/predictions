@@ -1,4 +1,3 @@
-
 #!/bin/bash
 #SBATCH --job-name=avg_llm_metrics
 #SBATCH --output=logs/avg_llm_results/logs_%x_%j.out
