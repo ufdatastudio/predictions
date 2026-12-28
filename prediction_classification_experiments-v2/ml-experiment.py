@@ -61,7 +61,7 @@ def load_dataset(script_dir, dataset_path):
     
     print(f"Dataset path: {data_path}")
     df = DataProcessing.load_from_file(data_path, 'csv', sep=',')
-    df = df.sample(20, random_state=42).reset_index(drop=True)
+    # df = df.sample(20, random_state=42).reset_index(drop=True)
     # Use the full dataset; do not silently downsample experimental data.
     
     # INJECT MISSING DATASET NAMES FOR STANDALONE FILES
