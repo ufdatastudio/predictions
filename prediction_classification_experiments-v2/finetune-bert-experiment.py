@@ -82,6 +82,7 @@ def load_dataset(
         "csv",
         sep=",",
     )
+    # df = df.sample(300, random_state=seed).reset_index(drop=True)
 
     required_columns = [text_column, label_column]
 
@@ -391,6 +392,11 @@ def configure_finetuning_arguments(
     weight_decay,
     logging_steps,
     seed,
+    gradient_accumulation_steps=1,
+    save_steps=200,
+    load_best_model_at_end=True,
+    metric_for_best_model="f1",
+    greater_is_better=True,
 ):
     """Configure Hugging Face TrainingArguments."""
     checkpoint_dir = os.path.join(
@@ -404,13 +410,18 @@ def configure_finetuning_arguments(
     print(f"      Output dir          : {checkpoint_dir}")
     print(f"      Learning rate       : {learning_rate}")
     print(f"      Train batch size    : {train_batch_size}")
+    print(f"      Grad accum steps    : {gradient_accumulation_steps}")
+    print(f"      Effective batch     : {train_batch_size * gradient_accumulation_steps}")
     print(f"      Eval batch size     : {eval_batch_size}")
     print(f"      Epochs              : {epochs}")
     print(f"      Weight decay        : {weight_decay}")
-    print("      Eval strategy       : epoch")
-    print("      Save strategy       : epoch")
+    print("      Eval strategy       : steps")
+    print("      Save strategy       : steps")
+    print(f"      Eval/Save steps     : {save_steps}")
     print(f"      Logging steps       : {logging_steps}")
-    print("      Save total limit    : 1")
+    print("      Save total limit    : 2")
+    print(f"      Load best at end    : True")
+    print(f"      Metric for best     : {metric_for_best_model} (greater_is_better={greater_is_better})")
     print(f"      FP16                : {use_fp16}")
     print(f"      Seed                : {seed}")
 
@@ -419,32 +430,43 @@ def configure_finetuning_arguments(
         learning_rate=learning_rate,
         per_device_train_batch_size=train_batch_size,
         per_device_eval_batch_size=eval_batch_size,
+        gradient_accumulation_steps=gradient_accumulation_steps,
         num_train_epochs=epochs,
         weight_decay=weight_decay,
-        eval_strategy="epoch",
-        save_strategy="epoch",
+        eval_strategy="steps",
+        eval_steps=save_steps,
+        save_strategy="steps",
+        save_steps=save_steps,
         logging_strategy="steps",
         logging_steps=logging_steps,
-        save_total_limit=1,
+        save_total_limit=2,
+        load_best_model_at_end=load_best_model_at_end,
+        metric_for_best_model=metric_for_best_model,
+        greater_is_better=greater_is_better,
         fp16=use_fp16,
         report_to=[],
         seed=seed,
     )
 
-
 def bert_trainer_metrics(eval_pred):
-    """Compute validation metrics from Hugging Face model outputs."""
+    from sklearn.metrics import accuracy_score, precision_recall_fscore_support
+    """Compute validation metrics with clean keys for Trainer."""
     logits, y_true = eval_pred
+    y_pred = np.argmax(logits, axis=-1)
 
-    y_pred = np.argmax(
-        logits,
-        axis=-1,
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        y_true, y_pred, labels=[0, 1], average=None, zero_division=0
     )
+    acc = accuracy_score(y_true, y_pred)
 
-    return EvaluationMetric.custom_evaluation_metrics(
-        y_true=y_true,
-        y_prediction=y_pred,
-    )
+    return {
+        "accuracy": float(acc),
+        "f1": float(f1[1]),  # Class 1 (TOLSA) F1
+        "f1_class_0": float(f1[0]),
+        "f1_class_1": float(f1[1]),
+        "precision": float(precision[1]),
+        "recall": float(recall[1]),
+    }
 
 
 def build_bert_trainer(
@@ -1086,8 +1108,8 @@ if __name__ == "__main__":
     Example:
 
     python finetune-bert-experiment.py \
-        --dataset ../../../data/combined_datasets/july_2026_results/july_2026_results.csv \
-        --save_path ../data/classification_results/naacl_2026_submission \
+        --dataset ../data/tolsa/retrieval/tolsa_naacl_2026_2027-final/tolsa_naacl_2026_2027_main_columns_v1.csv \
+        --save_path ../data/classification_results/tolsa \
         --text_column "Base Sentence" \
         --label_column "Ground Truth" \
         --model_name bert-large-cased \
@@ -1244,6 +1266,20 @@ if __name__ == "__main__":
         nargs="*",
         default=None,
         help="Optional labeled external datasets for evaluation.",
+    )
+
+    parser.add_argument(
+        "--gradient_accumulation_steps",
+        type=int,
+        default=1,
+        help="Number of micro-batches to accumulate before each optimizer step.",
+    )
+
+    parser.add_argument(
+        "--save_steps",
+        type=int,
+        default=200,
+        help="Evaluate and save a checkpoint every N steps.",
     )
 
     args = parser.parse_args()
@@ -1410,6 +1446,11 @@ if __name__ == "__main__":
         weight_decay=args.weight_decay,
         logging_steps=args.logging_steps,
         seed=args.seed,
+        gradient_accumulation_steps=args.gradient_accumulation_steps,
+        save_steps=args.save_steps,
+        load_best_model_at_end=True,
+        metric_for_best_model="f1",
+        greater_is_better=True,
     )
 
     trainer = build_bert_trainer(

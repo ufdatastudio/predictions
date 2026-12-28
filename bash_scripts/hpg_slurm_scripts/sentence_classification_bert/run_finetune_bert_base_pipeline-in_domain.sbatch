@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=finetuned_bert_base_tolsam
+#SBATCH --job-name=finetuned_bert_large_tolsa
 #SBATCH --output=logs/finetuned_bert_pipeline/logs_%x_%j.out
 #SBATCH --error=logs/finetuned_bert_pipeline/logs_%x_%j.err
 #SBATCH --time=24:00:00
@@ -19,19 +19,17 @@ cd ../../../prediction_classification_experiments-v2
 
 source /orange/ufdatastudios/dj.brinkley/predictions/.venv/bin/activate
 
-DATE=$(date +%Y-%m-%d)
-EXPERIMENT="july_2026_results_${DATE}"
-
-# INPUT: July 2026 dataset
-DATASET="../data/combined_datasets/july_2026_results/july_2026_results.csv"
-
-# OUTPUT: save BERT experiments under NAACL results
-SAVE_PATH="../data/classification_results/naacl_2026_submission"
-
-MODEL_NAME="bert-base-cased"
-FINETUNED_MODEL_NAME="tolsa-bert_base"
+DATASET="../data/tolsa/retrieval/tolsa_naacl_2026_2027-final/tolsa_naacl_2026_2027_main_columns_v1.csv"
+SAVE_PATH="../data/classification_results/tolsa"
+MODEL_NAME="bert-large-cased"
+FINETUNED_MODEL_NAME="tolsa-bert"
 TEXT_COLUMN="Base Sentence"
 LABEL_COLUMN="Ground Truth"
+
+DATASET_FILENAME=$(basename "${DATASET}")
+DATASET_BASE="${DATASET_FILENAME%.*}"
+DATE=$(date +%Y-%m-%d)
+EXPERIMENT="${DATASET_BASE}_${DATE}"
 
 echo "============================================================"
 echo "FINE-TUNED BERT PIPELINE — ${MODEL_NAME}"
@@ -63,7 +61,7 @@ for seed in 3 7 33; do
         --val_size 0.2 \
         --test_size 0.2 \
         --max_length 512 \
-        --epochs 1 \
+        --epochs 3 \
         --learning_rate 2e-5 \
         --weight_decay 0.01 \
         --train_batch_size 16 \
