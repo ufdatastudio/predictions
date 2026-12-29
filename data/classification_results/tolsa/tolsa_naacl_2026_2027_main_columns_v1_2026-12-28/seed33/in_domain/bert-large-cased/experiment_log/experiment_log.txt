@@ -1,0 +1,46 @@
+========================================
+BERT SENTENCE CLASSIFICATION EXPERIMENT LOG
+========================================
+Timestamp:              2026-12-28 18:52:41
+Experiment:             tolsa_naacl_2026_2027_main_columns_v1_2026-12-28
+Seed:                   33
+
+--- Data ---
+Dataset:                ../data/tolsa/retrieval/tolsa_naacl_2026_2027-final/tolsa_naacl_2026_2027_main_columns_v1.csv
+Text Column:            Base Sentence
+Label Column:           Ground Truth
+Sample Size:            None
+
+--- Splits ---
+Validation Size:        0.2
+Test Size:              0.2
+Train Rows:             16218
+Validation Rows:        5407
+Test Rows:              5407
+
+--- BERT Model ---
+Pretrained Checkpoint:  bert-large-cased
+Finetuned Model Name:   tolsa-bert
+Finetuned Model Path:   ../data/classification_results/tolsa/tolsa_naacl_2026_2027_main_columns_v1_2026-12-28/seed33/in_domain/bert-large-cased/tolsa-bert
+Number of Labels:       2
+
+--- Training Arguments ---
+Epochs:                 3.0
+Learning Rate:          2e-05
+Weight Decay:           0.01
+Train Batch Size:       16
+Evaluation Batch Size:  32
+Maximum Token Length:   512
+Logging Steps:          25
+FP16:                   True
+
+--- Label Mapping ---
+  0 -> 0
+  1 -> 1
+
+--- External Test Datasets ---
+  None
+
+--- Output ---
+Output Directory:       ../data/classification_results/tolsa/tolsa_naacl_2026_2027_main_columns_v1_2026-12-28/seed33/in_domain/bert-large-cased
+========================================

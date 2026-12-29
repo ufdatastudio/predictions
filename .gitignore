@@ -56,3 +56,9 @@ previous_works/related_work.pdf
 previous_works/prediction_extractor/hist-pred-extractor/
 previous_works/prediction_extractor/main.ipynb
 previous_works/prediction_extractor/main.ipynb
+
+# TOLSA-BERT final models
+data/classification_results/tolsa/**/tolsa-bert/
+
+# TOLSA-BERT training checkpoints
+data/classification_results/tolsa/**/training_checkpoints/

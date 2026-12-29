@@ -1,0 +1,27 @@
+{
+  "experiment": "tolsa_naacl_2026_2027_main_columns_v1_2026-12-28 \u2192 in_domain/bert-large-cased [bert]",
+  "model_type": "bert",
+  "embedding_model": "N/A",
+  "model_name": "bert-large-cased",
+  "n_seeds": 3,
+  "seeds_used": [
+    {
+      "seed": 3,
+      "folder": "in_domain/bert-large-cased"
+    },
+    {
+      "seed": 33,
+      "folder": "in_domain/bert-large-cased"
+    },
+    {
+      "seed": 7,
+      "folder": "in_domain/bert-large-cased"
+    }
+  ],
+  "date_averaged": "2026-12-28 18:57:19",
+  "files_generated": {
+    "mean": "mean.csv",
+    "std": "std.csv",
+    "mean_std": "mean_std.csv"
+  }
+}

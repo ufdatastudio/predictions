@@ -1,0 +1,2 @@
+seed,model,split,train_accuracy,val_accuracy,test_accuracy,precision_class_0,precision_class_1,recall_class_0,recall_class_1,f1_class_0,f1_class_1,tn,fp,fn,tp,roc_auc,pr_auc
+33,tolsa-bert,training,,,0.9914292761129609,0.9902901124925991,0.99266692396758,0.9932304038004751,0.9894844832008207,0.9917580788615475,0.9910731488022606,8363,57,82,7716,0.9984225201784488,0.9986253183717342
