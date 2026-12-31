@@ -49,7 +49,7 @@ dependencies = [
     "statsmodels>=0.14.5",
     "tensorflow>=2.19.0",
     "tf-keras>=2.19.0",
-    "torch>=2.6.0",
+    "torch==2.8.0",
     "torchvision>=0.21.0",
     "tqdm>=4.67.1",
     "transformers>=4.51.3",
@@ -78,6 +78,9 @@ dependencies = [
     "whisper>=1.1.10",
     "hf-xet>=1.4.2",
     "huggingface-hub>=0.36.2",
+    "torchcodec==0.7.0",
+    "google-api-python-client>=2.204.1",
+    "google-auth-oauthlib>=1.6.0",
 ]
 
 [tool.setuptools.packages.find]
